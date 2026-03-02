@@ -1,0 +1,169 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>3D 宇宙流光地球 - Gemini 特制版</title>
+    <style>
+        body { margin: 0; background-color: #000; overflow: hidden; font-family: sans-serif; }
+        #info { position: absolute; top: 20px; width: 100%; text-align: center; color: #00ffff; pointer-events: none; text-transform: uppercase; letter-spacing: 2px; text-shadow: 0 0 10px #00ffff; }
+    </style>
+</head>
+<body>
+    <div id="info">Cosmic Energy Flow</div>
+    
+    <script type="module">
+        import * as THREE from 'https://cdn.skypack.dev/three@0.136.0';
+        import { OrbitControls } from 'https://cdn.skypack.dev/three@0.136.0/examples/jsm/controls/OrbitControls.js';
+
+        // --- 场景初始化 ---
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 2000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setPixelRatio(window.devicePixelRatio);
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        const controls = new OrbitControls(camera, renderer.domElement);
+        camera.position.set(0, 15, 30);
+
+        // --- 1. 星空背景 (粒子系统) ---
+        const starGeo = new THREE.BufferGeometry();
+        const starPos = [];
+        for (let i = 0; i < 8000; i++) {
+            starPos.push((Math.random() - 0.5) * 1500, (Math.random() - 0.5) * 1500, (Math.random() - 0.5) * 1500);
+        }
+        starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPos, 3));
+        const starMat = new THREE.PointsMaterial({ color: 0x888888, size: 0.8, transparent: true });
+        const stars = new THREE.Points(starGeo, starMat);
+        scene.add(stars);
+
+        // --- 2. 科技感地球 ---
+        const earthGroup = new THREE.Group();
+        // 核心球体
+        const earthGeo = new THREE.SphereGeometry(5, 64, 64);
+        const earthMat = new THREE.MeshPhongMaterial({
+            color: 0x0a192f,
+            emissive: 0x002244,
+            wireframe: true,
+            transparent: true,
+            opacity: 0.6
+        });
+        const earth = new THREE.Mesh(earthGeo, earthMat);
+        earthGroup.add(earth);
+
+        // 大气层发光圈
+        const atmoGeo = new THREE.SphereGeometry(5.2, 64, 64);
+        const atmoMat = new THREE.MeshBasicMaterial({
+            color: 0x00ffff,
+            side: THREE.BackSide,
+            transparent: true,
+            opacity: 0.1
+        });
+        const atmosphere = new THREE.Mesh(atmoGeo, atmoMat);
+        earthGroup.add(atmosphere);
+        scene.add(earthGroup);
+
+        // 环境光
+        scene.add(new THREE.AmbientLight(0x404040, 2));
+
+        // --- 3. Shader 流光线 ---
+        const lineCount = 20;
+        const lineGroup = new THREE.Group();
+
+        // 核心 Shader 代码
+        const flowShader = {
+            uniforms: {
+                uTime: { value: 0 },
+                uColor: { value: new THREE.Color(0x00f3ff) }
+            },
+            vertexShader: `
+                varying vec2 vUv;
+                void main() {
+                    vUv = uv;
+                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                }
+            `,
+            fragmentShader: `
+                varying vec2 vUv;
+                uniform float uTime;
+                uniform vec3 uColor;
+                void main() {
+                    // 核心逻辑：基于时间偏移的平滑脉冲
+                    float speed = uTime * 1.5;
+                    float flow = mod(vUv.x - speed, 1.0);
+                    flow = pow(flow, 8.0); // 数值越高，光头越短、越亮
+                    
+                    float alpha = flow * (1.0 - vUv.x); // 让尾部慢慢淡出
+                    gl_FragColor = vec4(uColor, alpha);
+                }
+            `
+        };
+
+        function createCurve() {
+            // 随机生成环绕地球的曲线路径
+            const points = [];
+            const r = 5 + Math.random() * 4;
+            for (let i = 0; i <= 50; i++) {
+                const angle = (i / 50) * Math.PI * 2;
+                points.push(new THREE.Vector3(
+                    Math.cos(angle) * r,
+                    (Math.random() - 0.5) * 8, 
+                    Math.sin(angle) * r
+                ));
+            }
+            const curve = new THREE.CatmullRomCurve3(points);
+            
+            // 使用 TubeGeometry 代替 Line，这样才有 UV 坐标给 Shader 使用
+            const geometry = new THREE.TubeGeometry(curve, 64, 0.03, 8, false);
+            const material = new THREE.ShaderMaterial({
+                uniforms: THREE.UniformsUtils.clone(flowShader.uniforms),
+                vertexShader: flowShader.vertexShader,
+                fragmentShader: flowShader.fragmentShader,
+                transparent: true,
+                blending: THREE.AdditiveBlending,
+                depthTest: false
+            });
+            
+            const mesh = new THREE.Mesh(geometry, material);
+            return mesh;
+        }
+
+        const flowLines = [];
+        for (let i = 0; i < lineCount; i++) {
+            const l = createCurve();
+            lineGroup.add(l);
+            flowLines.push(l);
+        }
+        scene.add(lineGroup);
+
+        // --- 4. 动画循环 ---
+        const clock = new THREE.Clock();
+
+        function animate() {
+            const elapsed = clock.getElapsedTime();
+
+            // 旋转
+            earthGroup.rotation.y += 0.002;
+            lineGroup.rotation.y += 0.002;
+            stars.rotation.y += 0.0001;
+
+            // 更新 Shader 里的时间
+            flowLines.forEach((line, index) => {
+                line.material.uniforms.uTime.value = elapsed + (index * 0.5);
+            });
+
+            renderer.render(scene, camera);
+            requestAnimationFrame(animate);
+        }
+
+        animate();
+
+        // 自适应屏幕
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
